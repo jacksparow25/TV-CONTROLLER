@@ -704,7 +704,6 @@ class MainActivity : Activity() {
         dialog = dl
         dl.show()
         iconStatus = status
-        iconFail.removeAll(pkgs.toSet())
         loadIcons(pkgs)
     }
 
@@ -1716,7 +1715,11 @@ class MainActivity : Activity() {
         t.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE
     }
 
+    /** Saved on the phone, so lists show at once the next time. */
+    private fun cache() = getSharedPreferences("cache", MODE_PRIVATE)
+
     private fun loadIcons(pkgs: List<String>) {
+        iconFail.addAll(cache().getStringSet("iconfail", emptySet()) ?: emptySet())
         if (!adb.isConnected) return
         val gen = ++iconGen
         val todo = ArrayDeque<String>()
@@ -1747,7 +1750,10 @@ class MainActivity : Activity() {
                 dropped = true
             } catch (e: Exception) {
             }
-            if (!ok && !dropped) iconFail.add(pk)
+            if (!ok && !dropped) {
+                iconFail.add(pk)
+                cache().edit().putStringSet("iconfail", HashSet(iconFail)).apply()
+            }
             val ok2 = ok
             ui.post {
                 if (gen == iconGen) {
@@ -1816,9 +1822,9 @@ class MainActivity : Activity() {
                 fill()
                 loadIcons(Prefs.favApps(this))
             } else {
-                appPkgs = emptyList()
+                appPkgs = (cache().getString("apps$i", "") ?: "").split("\n").filter { it.isNotEmpty() }
                 fill()
-                loadApps {
+                loadApps(appPkgs.isNotEmpty()) {
                     fill()
                     if (appSystem == 0) loadIcons(appPkgs)
                 }
@@ -1848,6 +1854,7 @@ class MainActivity : Activity() {
         row.addView(Ui.button(this, "Refresh icons", false) {
             AppIcons.clear(this)
             iconFail.clear()
+            cache().edit().remove("iconfail").apply()
             fill()
             loadIcons(if (appSystem == 2) Prefs.favApps(this) else appPkgs)
         }, flp)
@@ -1859,9 +1866,14 @@ class MainActivity : Activity() {
         c.addView(card, Ui.lp(this, 0))
         c.addView(list, Ui.lp(this, 12))
 
-        if (appSystem != 2 && appPkgs.isEmpty() && adb.isConnected) {
+        var saved = false
+        if (appSystem != 2 && appPkgs.isEmpty()) {
+            appPkgs = (cache().getString("apps$appSystem", "") ?: "").split("\n").filter { it.isNotEmpty() }
+            saved = appPkgs.isNotEmpty()
+        }
+        if (appSystem != 2 && (saved || appPkgs.isEmpty()) && adb.isConnected) {
             fill()
-            loadApps {
+            loadApps(saved) {
                 fill()
                 if (appSystem == 0) loadIcons(appPkgs)
             }
@@ -1871,9 +1883,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun loadApps(done: () -> Unit) {
+    private fun loadApps(quiet: Boolean = false, done: () -> Unit) {
         val flag = if (appSystem == 1) "-s" else "-3"
-        val d = busyDialog("Loading apps...")
+        val d = if (quiet) null else busyDialog("Loading apps...")
+        val key = "apps$appSystem"
         bg.execute {
             val res = ArrayList<String>()
             val paths = HashMap<String, String>()
@@ -1897,11 +1910,12 @@ class MainActivity : Activity() {
             }
             val e2 = err
             ui.post {
-                d.dismiss()
+                d?.dismiss()
                 updateStat()
                 if (e2.isNotEmpty()) {
-                    showText("Apps", "ERROR: $e2")
-                } else {
+                    if (!quiet) showText("Apps", "ERROR: $e2")
+                } else if (key == "apps$appSystem") {
+                    cache().edit().putString(key, res.joinToString("\n")).apply()
                     appPkgs = res
                     appPaths = appPaths + paths
                     done()
@@ -2810,6 +2824,7 @@ class MainActivity : Activity() {
         dc.addView(Ui.button(this, "Clear app icon cache", false) {
             AppIcons.clear(this)
             iconFail.clear()
+            cache().edit().remove("iconfail").apply()
             toast("Icon cache cleared")
         }, Ui.lp(this, 10))
         c.addView(dc, Ui.lp(this, 16))
