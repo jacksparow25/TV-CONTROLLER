@@ -167,17 +167,26 @@ class Adb(private val ctx: Context) {
         host = h
         port = p
         loadKeys()
-        val s = Socket()
-        s.tcpNoDelay = true
-        try {
-            s.connect(InetSocketAddress(h, p), 8000)
-        } catch (e: IOException) {
+        // Wi-Fi power saving or a sleeping TV can drop the first try, so try three times
+        var sock: Socket? = null
+        var last: IOException? = null
+        for (attempt in 0..2) {
+            val t = Socket()
             try {
-                s.close()
-            } catch (x: Exception) {
+                t.tcpNoDelay = true
+                t.connect(InetSocketAddress(h, p), if (attempt == 0) 8000 else 5000)
+                sock = t
+                break
+            } catch (e: IOException) {
+                last = e
+                try {
+                    t.close()
+                } catch (x: Exception) {
+                }
+                if (attempt < 2) Thread.sleep(800)
             }
-            throw e
         }
+        val s = sock ?: throw last!!
         s.soTimeout = 60000
         socket = s
         inp = DataInputStream(BufferedInputStream(s.getInputStream(), 65536))
