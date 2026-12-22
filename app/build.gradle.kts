@@ -11,8 +11,8 @@ android {
         applicationId = "com.tvcontrol"
         minSdk = 24
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.9"
+        versionCode = 11
+        versionName = "2.0"
         // filled in by the GitHub Actions build; used by the in-app updater
         buildConfigField("String", "UPDATE_REPO", "\"" + (System.getenv("GITHUB_REPOSITORY") ?: "") + "\"")
         buildConfigField("int", "BUILD_NUM", (System.getenv("GITHUB_RUN_NUMBER") ?: "0"))

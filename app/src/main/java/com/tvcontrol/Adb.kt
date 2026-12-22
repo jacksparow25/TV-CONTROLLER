@@ -400,7 +400,7 @@ class Adb(private val ctx: Context) {
      * if the file is missing or bigger than maxBytes.
      */
     @Synchronized
-    fun pull(remotePath: String, dest: java.io.File, maxBytes: Long): Boolean {
+    fun pull(remotePath: String, dest: java.io.File, maxBytes: Long, stop: () -> Boolean = { false }): Boolean {
         ensure()
         try {
             socket!!.soTimeout = 60000
@@ -424,6 +424,7 @@ class Adb(private val ctx: Context) {
                     val h = s.readN(8)
                     val id = String(h, 0, 4, Charsets.US_ASCII)
                     val len = ByteBuffer.wrap(h, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                    if (stop()) throw IOException("Cancelled")
                     if (id == "DATA") {
                         fo.write(s.readN(len))
                     } else if (id == "DONE") {

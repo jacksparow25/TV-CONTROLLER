@@ -472,6 +472,8 @@ class MainActivity : Activity() {
     /** Runs a repeatable TV job, and once more if the connection had dropped. */
     private fun <T> retryOnce(job: () -> T): T = try {
         job()
+    } catch (e: java.net.SocketTimeoutException) {
+        throw e
     } catch (e: java.io.IOException) {
         adb.close()
         job()
@@ -634,17 +636,22 @@ class MainActivity : Activity() {
     private fun makeShortcut(pk: String, name: String) {
         val d = busyDialog("Creating shortcut...")
         bg.execute {
+            fun step(t: String) = ui.post { d.setMessage(t) }
             val result = try {
+                // only small apps are copied for their icon, so this step stays short
                 if (!AppIcons.has(this, pk)) {
-                    try { fetchIcon(pk) } catch (e: Exception) { }
+                    step("1 of 3: Getting the icon...")
+                    try { fetchIcon(pk, 15L * 1024L * 1024L) } catch (e: Exception) { }
                 }
+                step("2 of 3: Sending the shortcut to the TV...")
                 val icon = AppIcons.bitmap(this, pk) ?: AppIcons.letter(pk, name)
                 val apk = Shortcuts.build(this, pk, name, icon)
                 val remote = "/data/local/tmp/tvc_shortcut.apk"
-                retryOnce {
-                    apk.inputStream().use { s -> adb.push(s, remote) { } }
-                    adb.shell("pm install -r $remote; rm -f $remote", 120000).trim()
-                }
+                retryOnce { apk.inputStream().use { s -> adb.push(s, remote) { } } }
+                step("3 of 3: Installing. If the TV asks, allow it on the TV screen.")
+                adb.shell("pm install -r $remote; rm -f $remote", 120000).trim()
+            } catch (e: java.net.SocketTimeoutException) {
+                "The TV did not answer in 2 minutes. Look for a question on the TV screen, then try again."
             } catch (e: Exception) {
                 "ERROR: " + friendly(e)
             }
@@ -1649,7 +1656,7 @@ class MainActivity : Activity() {
             var ok = false
             var dropped = false
             try {
-                ok = fetchIcon(pk)
+                ok = fetchIcon(pk, MAX_APK) { gen != iconGen }
             } catch (e: java.io.IOException) {
                 dropped = true
             } catch (e: Exception) {
@@ -1666,7 +1673,8 @@ class MainActivity : Activity() {
     }
 
     /** Runs on the worker thread. Copies the app's APK from the TV, reads icon and name, deletes the copy. */
-    private fun fetchIcon(pk: String): Boolean {
+    private fun fetchIcon(pk: String, max: Long = MAX_APK, stop: () -> Boolean = { false }): Boolean {
+        if (stop()) throw java.io.IOException("Cancelled")
         var path = appPaths[pk]
         if (path == null) {
             path = adb.shell("pm path $pk", 15000).lines()
@@ -1675,7 +1683,7 @@ class MainActivity : Activity() {
         }
         if (path.isNullOrEmpty()) return false
         val f = File(cacheDir, "icon-tmp.apk")
-        if (!adb.pull(path, f, MAX_APK)) {
+        if (!adb.pull(path, f, max, stop)) {
             f.delete()
             return false
         }
