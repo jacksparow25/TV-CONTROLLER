@@ -363,7 +363,7 @@ class MainActivity : Activity() {
         nav.setPadding(dp(8), dp(6), dp(8), dp(10))
         nav.setBackgroundColor(Ui.CARD)
         val names = listOf("Tools", "Apps", "Shell", "Info", "Shortcuts")
-        val icons = listOf(Ic.TOOLS, Ic.APPS, Ic.SHELL, Ic.INFO, Ic.APPS)
+        val icons = listOf(Ic.TOOLS, Ic.APPS, Ic.SHELL, Ic.INFO, Ic.STAR)
         val items = ArrayList<LinearLayout>()
         for (i in 0..4) {
             val n = LinearLayout(this)
@@ -473,6 +473,116 @@ class MainActivity : Activity() {
         mine.addView(info, Ui.lp(this, 8))
         c.addView(mine, Ui.lp(this, 12))
         loadShortcuts(mine, info)
+        screenCard(c)
+        permCard(c)
+    }
+
+    private fun extra() = getSharedPreferences("extra", MODE_PRIVATE)
+
+    private fun screenCard(c: LinearLayout) {
+        val card = Ui.card(this)
+        card.addView(Ui.label(this, "Open a screen", 18f, Ui.TEXT, true))
+        card.addView(Ui.label(this, "Pick an app, then one of its screens. Tap a saved one to open it; hold to remove.", 14f, Ui.SUB), Ui.lp(this, 8))
+        card.addView(Ui.button(this, "Choose app", true) { pickApp { listScreens(it) } }, Ui.lp(this, 12))
+        for (t in saved().sorted()) {
+            val b = Ui.button(this, appLabel(t.substringBefore('/')) + "\n" + t.substringAfterLast('.'), false) { openScreen(t) }
+            b.setOnLongClickListener {
+                confirm("Remove this screen?") {
+                    extra().edit().putStringSet("screens", saved() - t).apply()
+                    showTab(tab)
+                }
+                true
+            }
+            card.addView(b, Ui.lp(this, 8))
+        }
+        c.addView(card, Ui.lp(this, 12))
+    }
+
+    private fun saved(): Set<String> = HashSet(extra().getStringSet("screens", emptySet()) ?: emptySet())
+
+    private fun permCard(c: LinearLayout) {
+        val card = Ui.card(this)
+        card.addView(Ui.label(this, "App permissions", 18f, Ui.TEXT, true))
+        card.addView(Ui.label(this, "Pick an app, then remove restriction, grant or enable.", 14f, Ui.SUB), Ui.lp(this, 8))
+        card.addView(Ui.button(this, "Choose app", true) { pickApp { permMenu(it) } }, Ui.lp(this, 12))
+        c.addView(card, Ui.lp(this, 12))
+    }
+
+    private fun <T> fetch(msg: String, job: () -> T, done: (T) -> Unit) {
+        val d = busyDialog(msg)
+        bg.execute {
+            try {
+                val r = retryOnce(job)
+                ui.post { d.dismiss(); done(r) }
+            } catch (e: Exception) {
+                ui.post { d.dismiss(); showText("Error", friendly(e)) }
+            }
+        }
+    }
+
+    private fun choose(title: String, names: List<String>, pick: (Int) -> Unit) {
+        Ui.builder(this).setTitle(title)
+            .setItems(names.toTypedArray()) { _, i -> pick(i) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun pickApp(done: (String) -> Unit) {
+        fetch("Reading apps...", {
+            fun names(cmd: String) = adb.shell(cmd, 30000).lines()
+                .filter { it.startsWith("package:") }.map { it.removePrefix("package:").trim() }.sorted()
+            (names("pm list packages -3") + names("pm list packages -s")).distinct()
+        }) { l -> choose("Choose app", l.map { appLabel(it) + "\n" + it }) { done(l[it]) } }
+    }
+
+    private fun listScreens(pk: String) {
+        fetch("Reading screens...", {
+            val dump = adb.shell("dumpsys package " + q(pk), 60000)
+                .substringAfter("Activity Resolver Table:", "").substringBefore("Receiver Resolver Table:")
+            Regex(Regex.escape(pk) + "/[A-Za-z0-9_.$]+").findAll(dump).map { it.value }.distinct().sorted().toList()
+        }) { l ->
+            if (l.isEmpty()) toast("No screens found")
+            else choose(appLabel(pk), l.map { it.substringAfter('/') }) { i ->
+                choose(l[i].substringAfterLast('.'), listOf("Open on TV", "Save to Shortcuts")) {
+                    if (it == 0) openScreen(l[i]) else {
+                        extra().edit().putStringSet("screens", saved() + l[i]).apply()
+                        showTab(tab)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun openScreen(t: String) = runShell("Open screen", "am start -n " + q(t), 30, false, null)
+
+    private fun permMenu(pk: String) {
+        val p = q(pk)
+        val restrict = "appops set $p ACCESS_RESTRICTED_SETTINGS allow"
+        val secure = "pm grant $p android.permission.WRITE_SECURE_SETTINGS"
+        val overlay = "appops set $p SYSTEM_ALERT_WINDOW allow"
+        val names = listOf("Do all and enable accessibility", "Remove restriction", "Grant secure settings",
+            "Allow draw over apps", "Enable accessibility", "Force stop")
+        choose(appLabel(pk), names) { i ->
+            when (i) {
+                1 -> sendPreload(listOf(restrict))
+                2 -> sendPreload(listOf(secure))
+                3 -> sendPreload(listOf(overlay))
+                5 -> sendPreload(listOf("am force-stop $p"))
+                else -> fetch("Finding service...", {
+                    adb.shell("cmd package query-services --components -a android.accessibilityservice.AccessibilityService", 30000)
+                        .lines().map { it.trim() }.filter { it.startsWith("$pk/") }
+                }) { found ->
+                    // Keeps services that are already on.
+                    val on = found.map {
+                        "c=" + q(it) + "; o=$(settings get secure enabled_accessibility_services); [ \"\$o\" = null ] && o=; " +
+                            "case \":\$o:\" in *\":\$c:\"*) ;; *) settings put secure enabled_accessibility_services \"\${o:+\$o:}\$c\";; esac"
+                    }
+                    val en = if (on.isEmpty()) on else on + "settings put secure accessibility_enabled 1"
+                    if (i == 0) sendPreload(listOf(restrict, secure, overlay) + en)
+                    else if (en.isEmpty()) toast("This app has no accessibility service")
+                    else sendPreload(en)
+                }
+            }
+        }
     }
 
     /** Runs a repeatable TV job, and once more if the connection had dropped. */
@@ -1347,6 +1457,12 @@ class MainActivity : Activity() {
         cp.leftMargin = Ui.dp(this, 8)
         r2.addView(Ui.button(this, "Copy all", false) { copyText(Prefs.preload(this).joinToString("\n")) }, cp)
         pl.addView(r2, Ui.lp(this, 8))
+        val sec = extra().getInt("delay", 2)
+        fun setDelay(v: Int) {
+            extra().edit().putInt("delay", v.coerceIn(0, 30)).apply()
+            showTab(tab)
+        }
+        pl.addView(Ui.stepper(this, "Delay: $sec s", { setDelay(sec - 1) }, { setDelay(sec + 1) }), Ui.lp(this, 8))
         c.addView(pl, Ui.lp(this, 0))
     }
 
@@ -1370,11 +1486,17 @@ class MainActivity : Activity() {
             toast("The list is empty. Use Edit list.")
             return
         }
-        val d = busyDialog("Sending " + cmds.size + " command(s)...")
+        var stop = false
+        val d = Ui.builder(this).setMessage("Sending " + cmds.size + " command(s)...").setCancelable(false)
+            .setNegativeButton("Stop") { _, _ -> stop = true }.show()
+        val wait = extra().getInt("delay", 2) * 1000L
         bg.execute {
             val sb = StringBuilder()
             try {
                 for ((i, raw) in cmds.withIndex()) {
+                    if (i > 0) Thread.sleep(wait)
+                    if (stop) break
+                    ui.post { d.setMessage("Sending " + (i + 1) + " of " + cmds.size) }
                     val cmd = cleanCmd(raw)
                     val o = adb.shell(cmd, 30000).trim()
                     val bad = o.contains("Exception") || o.contains("Error", true) ||
