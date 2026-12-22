@@ -62,6 +62,8 @@ class MainActivity : Activity() {
     companion object {
         var tab = 0
         var screen = 0
+        /** True after Disconnect, so the app does not reconnect against your wish. */
+        var autoOff = false
         var settingsFrom = 0
         var shellOut = ""
         var shellCmd = ""
@@ -166,10 +168,13 @@ class MainActivity : Activity() {
     override fun onPause() {
         infoGen++
         super.onPause()
+        ui.removeCallbacks(autoTick)
     }
 
     override fun onResume() {
         super.onResume()
+        ui.removeCallbacks(autoTick)
+        ui.postDelayed(autoTick, 500)
         if (screen == 1 && tab == 3 && !inFiles) startLive()
     }
 
@@ -181,6 +186,64 @@ class MainActivity : Activity() {
         } else {
             super.onBackPressed()
         }
+    }
+
+    private var autoBusy = false
+    private var autoWaitUntil = 0L
+
+    /** While the app is open, looks every 5 seconds for a saved TV and connects to it. */
+    private val autoTick = object : Runnable {
+        override fun run() {
+            autoConnect()
+            ui.postDelayed(this, 5000)
+        }
+    }
+
+    private fun autoConnect() {
+        updateStat()
+        if (autoOff || autoBusy || adb.isConnected || System.currentTimeMillis() < autoWaitUntil) return
+        val last = Prefs.host(this, "") to Prefs.port(this)
+        val list = (listOf(last) + Prefs.devices(this).map { it.host to it.port })
+            .filter { it.first.isNotEmpty() }.distinct()
+        if (list.isEmpty()) return
+        autoBusy = true
+        Thread {
+            // quick check first, so nothing else waits while the TV is off
+            val found = list.firstOrNull { (h, p) ->
+                try {
+                    java.net.Socket().use { it.connect(java.net.InetSocketAddress(h, p), 1500) }
+                    true
+                } catch (e: Exception) {
+                    false
+                }
+            }
+            if (found == null) {
+                ui.post { autoBusy = false }
+            } else {
+                bg.execute {
+                    var ok = false
+                    try {
+                        if (!autoOff && !adb.isConnected) {
+                            adb.connect(found.first, found.second)
+                            ok = true
+                        }
+                    } catch (e: Exception) {
+                        // for example the request was not accepted on the TV; wait before asking again
+                        autoWaitUntil = System.currentTimeMillis() + 60000
+                    }
+                    ui.post {
+                        autoBusy = false
+                        if (ok) {
+                            Prefs.setHost(this, found.first)
+                            Prefs.setPort(this, found.second)
+                            updateStat()
+                            devName?.text = deviceName()
+                            if (screen == 0) enterMain()
+                        }
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun updateStat() {
@@ -350,6 +413,7 @@ class MainActivity : Activity() {
                 0 -> showSettings(1)
                 1 -> connectTo(adb.host, adb.port, true, null)
                 else -> {
+                    autoOff = true
                     bg.execute { adb.close() }
                     showConnect()
                 }
@@ -405,20 +469,34 @@ class MainActivity : Activity() {
         c.addView(card)
     }
 
+    /** Runs a repeatable TV job, and once more if the connection had dropped. */
+    private fun <T> retryOnce(job: () -> T): T = try {
+        job()
+    } catch (e: java.io.IOException) {
+        adb.close()
+        job()
+    }
+
     private fun pickShortcutApp() {
         val d = busyDialog("Loading apps...")
         bg.execute {
             try {
-                val pkgs = listOf("-3", "-s").flatMap { flag ->
-                    adb.shell("pm list packages $flag", 30000).lines()
-                        .map { it.trim().removePrefix("package:") }
-                        .filter { it.isNotEmpty() && !it.contains(" ") && !it.startsWith(Shortcuts.PREFIX) }
-                        .sorted()
+                // only apps that can be opened, so hidden system parts are left out
+                var pkgs = listOf("LEANBACK_LAUNCHER", "LAUNCHER").flatMap { cat ->
+                    retryOnce { adb.shell("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.$cat", 30000) }
+                        .lines().map { it.trim() }
+                        .filter { it.contains("/") && !it.contains(" ") }
+                        .map { it.substringBefore("/") }
                 }
+                if (pkgs.isEmpty()) {
+                    pkgs = adb.shell("pm list packages -3", 30000).lines()
+                        .map { it.trim().removePrefix("package:") }
+                        .filter { it.isNotEmpty() && !it.contains(" ") }
+                }
+                val found = pkgs.distinct().filter { !it.startsWith(Shortcuts.PREFIX) }
                 ui.post {
                     d.dismiss()
-                    val names = pkgs.map { appLabel(it) + "\n" + it }.toTypedArray()
-                    Ui.builder(this).setTitle("Pick an app").setItems(names) { _, w -> nameShortcut(pkgs[w]) }.show()
+                    showShortcutPicker(found.sortedBy { appLabel(it).lowercase() })
                 }
             } catch (e: Exception) {
                 ui.post {
@@ -427,6 +505,63 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun showShortcutPicker(pkgs: List<String>) {
+        iconViews.clear()
+        labelViews.clear()
+        val list = LinearLayout(this)
+        list.orientation = LinearLayout.VERTICAL
+        var dialog: AlertDialog? = null
+        val rows = ArrayList<Pair<String, LinearLayout>>()
+        for (pk in pkgs) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(Ui.dp(this, 20), Ui.dp(this, 8), Ui.dp(this, 20), Ui.dp(this, 8))
+            row.isFocusable = true
+            row.isClickable = true
+            row.background = Ui.focusBg(this, Ui.CARD)
+            val iv = ImageView(this)
+            iv.setImageBitmap(AppIcons.bitmap(this, pk) ?: AppIcons.letter(pk, appLabel(pk)))
+            iconViews.getOrPut(pk) { ArrayList() }.add(iv)
+            row.addView(iv, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)))
+            val name = Ui.label(this, appLabel(pk), 16f, Ui.TEXT, true)
+            name.setPadding(Ui.dp(this, 14), 0, 0, 0)
+            labelViews.getOrPut(pk) { ArrayList() }.add(name)
+            row.addView(name, LinearLayout.LayoutParams(0, WRAP, 1f))
+            row.setOnClickListener {
+                dialog?.dismiss()
+                nameShortcut(pk)
+            }
+            list.addView(row)
+            rows.add(pk to row)
+        }
+        val scroll = ScrollView(this)
+        scroll.addView(list)
+        val find = Ui.edit(this, "Search apps", "", false)
+        find.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                val q = s.toString().trim()
+                for ((pk, row) in rows) {
+                    val hit = appLabel(pk).contains(q, true) || pk.contains(q, true)
+                    row.visibility = if (hit) View.VISIBLE else View.GONE
+                }
+            }
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        })
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.addView(find)
+        box.addView(scroll)
+        val dl = Ui.builder(this).setTitle("Pick an app").setView(box)
+            .setNegativeButton("Cancel", null).create()
+        // stop loading icons when the list closes
+        dl.setOnDismissListener { iconGen++ }
+        dialog = dl
+        dl.show()
+        loadIcons(pkgs)
     }
 
     private fun nameShortcut(pk: String) {
@@ -442,11 +577,16 @@ class MainActivity : Activity() {
         val d = busyDialog("Creating shortcut...")
         bg.execute {
             val result = try {
+                if (!AppIcons.has(this, pk)) {
+                    try { fetchIcon(pk) } catch (e: Exception) { }
+                }
                 val icon = AppIcons.bitmap(this, pk) ?: AppIcons.letter(pk, name)
                 val apk = Shortcuts.build(this, pk, name, icon)
                 val remote = "/data/local/tmp/tvc_shortcut.apk"
-                apk.inputStream().use { s -> adb.push(s, remote) { } }
-                adb.shell("pm install -r $remote; rm -f $remote", 120000).trim()
+                retryOnce {
+                    apk.inputStream().use { s -> adb.push(s, remote) { } }
+                    adb.shell("pm install -r $remote; rm -f $remote", 120000).trim()
+                }
             } catch (e: Exception) {
                 "ERROR: " + friendly(e)
             }
@@ -710,6 +850,7 @@ class MainActivity : Activity() {
             toast("Type the TV IP address first")
             return
         }
+        autoOff = false
         Prefs.setHost(this, h)
         Prefs.setPort(this, p)
         if (!force && adb.isConnected && adb.host == h && adb.port == p) {
@@ -1448,11 +1589,14 @@ class MainActivity : Activity() {
         setIconStatus("Loading icons " + (total - todo.size) + " of " + total + "...")
         bg.execute {
             var ok = false
+            var dropped = false
             try {
                 ok = fetchIcon(pk)
+            } catch (e: java.io.IOException) {
+                dropped = true
             } catch (e: Exception) {
             }
-            if (!ok) iconFail.add(pk)
+            if (!ok && !dropped) iconFail.add(pk)
             val ok2 = ok
             ui.post {
                 if (gen == iconGen) {
