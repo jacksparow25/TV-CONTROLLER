@@ -2865,18 +2865,19 @@ class MainActivity : Activity() {
                     holder.addView(sView, FrameLayout.LayoutParams(MATCH, MATCH))
                     if (sView.bmp == null) fetchScreen()
                 }
+                4 -> holder.addView(appRemote(), FrameLayout.LayoutParams(MATCH, MATCH))
                 else -> {
                     (cView.parent as? ViewGroup)?.removeView(cView)
                     holder.addView(cView, FrameLayout.LayoutParams(MATCH, MATCH))
                     if (cView.bmp == null) fetchScreen()
                 }
             }
-            bar.visibility = if (i >= 2) View.VISIBLE else View.INVISIBLE
+            bar.visibility = if (i == 2 || i == 3) View.VISIBLE else View.INVISIBLE
             scrollUp.visibility = if (i == 3) View.VISIBLE else View.GONE
             scrollDn.visibility = if (i == 3) View.VISIBLE else View.GONE
             modeRow.removeAllViews()
-            val kinds = intArrayOf(Ic.DPAD, Ic.PAD, Ic.SCREEN, Ic.CURSOR)
-            for (k in 0..3) {
+            val kinds = intArrayOf(Ic.DPAD, Ic.PAD, Ic.SCREEN, Ic.CURSOR, Ic.STAR)
+            for (k in 0..4) {
                 val lp = LinearLayout.LayoutParams(0, dp(44), 1f)
                 if (k > 0) lp.leftMargin = dp(8)
                 modeRow.addView(Ui.iconBtn(this, kinds[k], k == i, 0) { setMode(k) }, lp)
@@ -2907,6 +2908,129 @@ class MainActivity : Activity() {
             w.setLayout(minOf(dp(480), resources.displayMetrics.widthPixels), WRAP)
             w.setWindowAnimations(android.R.style.Animation_InputMethod)
         }
+    }
+
+    /** Remote that follows the app now open on the TV. */
+    private fun appRemote(): View {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        val name = Ui.label(this, "Detecting app...", 14f, Ui.SUB)
+        name.gravity = Gravity.CENTER
+        box.addView(name, LinearLayout.LayoutParams(MATCH, dp(24)))
+        val row = LinearLayout(this)
+        box.addView(row, LinearLayout.LayoutParams(MATCH, dp(48)))
+        val area = Ui.label(this, "Swipe here\nTap to select", 15f, Ui.SUB)
+        area.gravity = Gravity.CENTER
+        area.background = Ui.shape(this, Ui.ITEM, 18, 0, 0)
+        val ap = LinearLayout.LayoutParams(MATCH, 0, 1f)
+        ap.topMargin = dp(8)
+        box.addView(area, ap)
+
+        var pkg = ""
+        var touch = false
+
+        fun open(url: String) {
+            val target = pkg
+            bg.execute {
+                val res = try {
+                    adb.shell("am start -a android.intent.action.VIEW -d '$url' $target", 8000)
+                } catch (e: Exception) {
+                    "Error: " + friendly(e)
+                }
+                if (res.contains("Error")) ui.post { toast(res.trim().take(200)) }
+            }
+        }
+
+        fun buttons() {
+            row.removeAllViews()
+            fun add(t: String, run: () -> Unit) {
+                val b = Ui.button(this, t, false) { run() }
+                b.textSize = 12f
+                b.minWidth = 0
+                b.minimumWidth = 0
+                b.setPadding(0, 0, 0, 0)
+                val lp = LinearLayout.LayoutParams(0, MATCH, 1f)
+                if (row.childCount > 0) lp.leftMargin = dp(6)
+                row.addView(b, lp)
+            }
+            if (pkg == "com.instagram.android") {
+                add("Home") { open("https://www.instagram.com/") }
+                add("Search") { open("https://www.instagram.com/explore/") }
+                add("Reels") { open("https://www.instagram.com/reels/") }
+                add("Back") { key(4) }
+            } else {
+                add("Search") { key(84) }
+                add("-10s") { key(89) }
+                add("Play") { key(85) }
+                add("+10s") { key(90) }
+                add("Back") { key(4) }
+            }
+        }
+
+        var sx = 0f
+        var sy = 0f
+        area.setOnTouchListener { v, e ->
+            if (e.action == android.view.MotionEvent.ACTION_DOWN) {
+                v.parent.requestDisallowInterceptTouchEvent(true)
+                sx = e.x
+                sy = e.y
+            } else if (e.action == android.view.MotionEvent.ACTION_UP) {
+                val dx = e.x - sx
+                val dy = e.y - sy
+                val tap = Math.abs(dx) < dp(24) && Math.abs(dy) < dp(24)
+                val side = Math.abs(dx) > Math.abs(dy)
+                if (touch && tvW > 0) {
+                    val cx = tvW / 2
+                    val cy = tvH / 2
+                    val mx = if (!tap && side) (if (dx > 0) tvW / 4 else -tvW / 4) else 0
+                    val my = if (!tap && !side) (if (dy > 0) tvH / 4 else -tvH / 4) else 0
+                    touchCmd(if (tap) "tap $cx $cy" else "swipe ${cx - mx} ${cy - my} ${cx + mx} ${cy + my} 250") { }
+                } else {
+                    key(if (tap) 23 else if (side) (if (dx > 0) 22 else 21) else (if (dy > 0) 20 else 19))
+                }
+            }
+            true
+        }
+
+        fun detect() {
+            bg.execute {
+                var found = ""
+                try {
+                    val o = adb.shell("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'", 8000)
+                    found = Regex("([A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+)/").find(o)?.groupValues?.get(1) ?: ""
+                    if (tvW == 0) {
+                        val m = Regex("(\\d+)x(\\d+)").findAll(adb.shell("wm size", 8000)).lastOrNull()
+                        if (m != null) {
+                            tvW = m.groupValues[1].toInt()
+                            tvH = m.groupValues[2].toInt()
+                        }
+                    }
+                } catch (e: Exception) {
+                }
+                val f = found
+                ui.post {
+                    if (box.isAttachedToWindow) {
+                        if (f.isNotEmpty() && f != pkg) {
+                            pkg = f
+                            touch = listOf("instagram", "facebook", "snapchat", "musically", "ugc.trill", "chrome").any { f.contains(it) }
+                            name.text = when {
+                                f.contains("instagram") -> "Instagram"
+                                f.contains("youtube") -> "YouTube"
+                                f.contains("smarttube") || f.contains("liskovsoft") || f.contains("teamsmart") -> "SmartTube"
+                                f.contains("netflix") -> "Netflix"
+                                else -> f
+                            }
+                            buttons()
+                        }
+                        ui.postDelayed({ if (box.isShown) detect() }, 4000)
+                    }
+                }
+            }
+        }
+
+        buttons()
+        ui.post { detect() }
+        return box
     }
 
     // ------------------------------------------------------------ Settings
