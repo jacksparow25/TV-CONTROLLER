@@ -494,9 +494,14 @@ class MainActivity : Activity() {
                         .filter { it.isNotEmpty() && !it.contains(" ") }
                 }
                 val found = pkgs.distinct().filter { !it.startsWith(Shortcuts.PREFIX) }
+                fun names(cmd: String) = adb.shell(cmd, 30000).lines()
+                    .map { it.trim().removePrefix("package:").substringBefore("/") }.toSet()
+                val tv = names("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER")
+                val sys = names("pm list packages -s")
+                val added = names("pm list packages " + Shortcuts.PREFIX)
                 ui.post {
                     d.dismiss()
-                    showShortcutPicker(found.sortedBy { appLabel(it).lowercase() })
+                    showShortcutPicker(found.sortedBy { appLabel(it).lowercase() }, tv, sys, added)
                 }
             } catch (e: Exception) {
                 ui.post {
@@ -507,60 +512,113 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showShortcutPicker(pkgs: List<String>) {
-        iconViews.clear()
-        labelViews.clear()
+    private var pickView = 0
+    private var pickOwner = 0
+    private var pickType = 0
+
+    private fun showShortcutPicker(pkgs: List<String>, tv: Set<String>, sys: Set<String>, added: Set<String>) {
         val list = LinearLayout(this)
         list.orientation = LinearLayout.VERTICAL
+        val find = Ui.edit(this, "Search apps", "", false)
         var dialog: AlertDialog? = null
-        val rows = ArrayList<Pair<String, LinearLayout>>()
-        for (pk in pkgs) {
-            val row = LinearLayout(this)
-            row.orientation = LinearLayout.HORIZONTAL
-            row.gravity = Gravity.CENTER_VERTICAL
-            row.setPadding(Ui.dp(this, 20), Ui.dp(this, 8), Ui.dp(this, 20), Ui.dp(this, 8))
-            row.isFocusable = true
-            row.isClickable = true
-            row.background = Ui.focusBg(this, Ui.CARD)
+
+        fun cell(pk: String, grid: Boolean): LinearLayout {
+            val box = LinearLayout(this)
+            box.orientation = if (grid) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            box.gravity = if (grid) Gravity.CENTER_HORIZONTAL else Gravity.CENTER_VERTICAL
+            box.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8))
+            box.isFocusable = true
+            box.isClickable = true
+            box.background = Ui.focusBg(this, Ui.CARD)
             val iv = ImageView(this)
             iv.setImageBitmap(AppIcons.bitmap(this, pk) ?: AppIcons.letter(pk, appLabel(pk)))
             iconViews.getOrPut(pk) { ArrayList() }.add(iv)
-            row.addView(iv, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)))
-            val name = Ui.label(this, appLabel(pk), 16f, Ui.TEXT, true)
-            name.setPadding(Ui.dp(this, 14), 0, 0, 0)
+            box.addView(iv, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)))
+            val text = LinearLayout(this)
+            text.orientation = LinearLayout.VERTICAL
+            text.setPadding(if (grid) 0 else Ui.dp(this, 12), Ui.dp(this, 2), 0, 0)
+            val name = Ui.label(this, appLabel(pk), if (grid) 12f else 16f, Ui.TEXT, true)
             labelViews.getOrPut(pk) { ArrayList() }.add(name)
-            row.addView(name, LinearLayout.LayoutParams(0, WRAP, 1f))
-            row.setOnClickListener {
+            val onHome = pk in tv || Shortcuts.id(pk) in added
+            val kind = if (pk in tv) "TV app" else "Phone app"
+            val state = if (onHome) "On TV home" else "Not on home"
+            val tag = Ui.label(this, kind + (if (grid) "\n" else " \u00B7 ") + state, if (grid) 10f else 12f, if (onHome) Ui.GOOD else Ui.WARN)
+            if (grid) {
+                name.gravity = Gravity.CENTER
+                name.maxLines = 2
+                tag.gravity = Gravity.CENTER
+            }
+            text.addView(name)
+            text.addView(tag)
+            box.addView(text, LinearLayout.LayoutParams(if (grid) MATCH else 0, WRAP, if (grid) 0f else 1f))
+            box.setOnClickListener {
                 dialog?.dismiss()
                 nameShortcut(pk)
             }
-            list.addView(row)
-            rows.add(pk to row)
+            return box
         }
-        val scroll = ScrollView(this)
-        scroll.addView(list)
-        val find = Ui.edit(this, "Search apps", "", false)
+
+        fun fill() {
+            list.removeAllViews()
+            iconViews.clear()
+            labelViews.clear()
+            val q = find.text.toString().trim()
+            val shown = pkgs.filter {
+                (q.isEmpty() || appLabel(it).contains(q, true) || it.contains(q, true)) &&
+                    (pickOwner == 0 || (it in sys) == (pickOwner == 2)) &&
+                    (pickType == 0 || (it in tv) == (pickType == 2))
+            }
+            if (shown.isEmpty()) list.addView(Ui.label(this, "No apps match.", 14f, Ui.SUB))
+            val grid = pickView == 1
+            for (group in shown.chunked(if (grid) 3 else 1)) {
+                val row = LinearLayout(this)
+                for (pk in group) row.addView(cell(pk, grid), LinearLayout.LayoutParams(0, MATCH, 1f))
+                if (grid) repeat(3 - group.size) { row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+                list.addView(row)
+            }
+        }
+
+        fun chips(names: List<String>, sel: Int, pick: (Int) -> Unit): LinearLayout {
+            var c: Ui.Chips? = null
+            c = Ui.Chips(this, names, sel, 12f) { i ->
+                c?.select(i)
+                pick(i)
+                fill()
+            }
+            return c.row
+        }
+
         find.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
-                val q = s.toString().trim()
-                for ((pk, row) in rows) {
-                    val hit = appLabel(pk).contains(q, true) || pk.contains(q, true)
-                    row.visibility = if (hit) View.VISIBLE else View.GONE
-                }
+                fill()
             }
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         })
+        val status = Ui.label(this, "", 12f, Ui.SUB)
+        val scroll = ScrollView(this)
+        scroll.addView(list)
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
+        box.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0)
+        box.addView(chips(listOf("List", "Grid"), pickView) { pickView = it })
+        box.addView(chips(listOf("All", "User", "System"), pickOwner) { pickOwner = it })
+        box.addView(chips(listOf("All types", "Phone", "TV"), pickType) { pickType = it })
         box.addView(find)
-        box.addView(scroll)
+        box.addView(status)
+        box.addView(scroll, LinearLayout.LayoutParams(MATCH, (resources.displayMetrics.heightPixels * 0.42f).toInt()))
+        fill()
         val dl = Ui.builder(this).setTitle("Pick an app").setView(box)
             .setNegativeButton("Cancel", null).create()
         // stop loading icons when the list closes
-        dl.setOnDismissListener { iconGen++ }
+        dl.setOnDismissListener {
+            iconGen++
+            iconStatus = null
+        }
         dialog = dl
         dl.show()
+        iconStatus = status
+        iconFail.removeAll(pkgs.toSet())
         loadIcons(pkgs)
     }
 
