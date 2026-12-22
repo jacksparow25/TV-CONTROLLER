@@ -64,7 +64,7 @@ object Prefs {
     fun setHaptic(c: Context, on: Boolean) = sp(c).edit().putBoolean("haptic", on).apply()
 
     /** 0 = D-pad, 1 = Touchpad, 2 = Display touch, 3 = Cursor */
-    fun padMode(c: Context): Int = sp(c).getInt("pad_mode", 0).coerceIn(0, 3)
+    fun padMode(c: Context): Int = sp(c).getInt("pad_mode", 0).coerceIn(0, 4)
     fun setPadMode(c: Context, v: Int) = sp(c).edit().putInt("pad_mode", v).apply()
 
     /** 0 = touchscreen, 1 = mouse */
