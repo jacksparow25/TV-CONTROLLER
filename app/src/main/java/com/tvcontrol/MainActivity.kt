@@ -485,7 +485,8 @@ class MainActivity : Activity() {
         card.addView(Ui.label(this, "Pick an app, then one of its screens. Tap a saved one to open it; hold to remove.", 14f, Ui.SUB), Ui.lp(this, 8))
         card.addView(Ui.button(this, "Choose app", true) { pickApp { listScreens(it) } }, Ui.lp(this, 12))
         for (t in saved().sorted()) {
-            val b = Ui.button(this, appLabel(t.substringBefore('/')) + "\n" + t.substringAfterLast('.'), false) { openScreen(t) }
+            val pk = t.substringBefore('/')
+            val b = iconRow(pk, appLabel(pk) + "\n" + screenName(t)) { openScreen(t) }
             b.setOnLongClickListener {
                 confirm("Remove this screen?") {
                     extra().edit().putStringSet("screens", saved() - t).apply()
@@ -530,8 +531,48 @@ class MainActivity : Activity() {
         fetch("Reading apps...", {
             fun names(cmd: String) = adb.shell(cmd, 30000).lines()
                 .filter { it.startsWith("package:") }.map { it.removePrefix("package:").trim() }.sorted()
-            (names("pm list packages -3") + names("pm list packages -s")).distinct()
-        }) { l -> choose("Choose app", l.map { appLabel(it) + "\n" + it }) { done(l[it]) } }
+            Pair(names("pm list packages -3"), names("pm list packages -s"))
+        }) { (user, system) -> showApps(user, system, false, done) }
+    }
+
+    private fun showApps(user: List<String>, system: List<String>, sys: Boolean, done: (String) -> Unit) {
+        val l = (if (sys) system else user).sortedBy { appLabel(it).lowercase() }
+        var d: AlertDialog? = null
+        val list = iconList(l.map { Pair(it, appLabel(it)) }) { i -> d?.dismiss(); done(l[i]) }
+        d = Ui.builder(this).setTitle(if (sys) "System apps" else "Your apps").setView(list)
+            .setNeutralButton(if (sys) "Your apps" else "System apps") { _, _ -> showApps(user, system, !sys, done) }
+            .setNegativeButton("Cancel", null).show()
+        loadIcons(l)
+    }
+
+    /** Rows of app icon and name. Icons fill in as they load from the TV. */
+    private fun iconList(rows: List<Pair<String, String>>, pick: (Int) -> Unit): ScrollView {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(16), dp(8), dp(16), dp(8))
+        for ((i, r) in rows.withIndex()) box.addView(iconRow(r.first, r.second) { pick(i) }, Ui.lp(this, 4))
+        val sv = ScrollView(this)
+        sv.addView(box)
+        return sv
+    }
+
+    private fun iconRow(pk: String, text: String, tap: () -> Unit): LinearLayout {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.minimumHeight = dp(56)
+        row.setPadding(dp(8), dp(6), dp(8), dp(6))
+        row.background = Ui.focusBg(this, Ui.CARD)
+        row.isFocusable = true
+        val iv = ImageView(this)
+        iv.setImageBitmap(AppIcons.bitmap(this, pk) ?: AppIcons.letter(pk, appLabel(pk)))
+        iconViews.getOrPut(pk) { ArrayList() }.add(iv)
+        row.addView(iv, LinearLayout.LayoutParams(dp(44), dp(44)))
+        val t = Ui.label(this, text, 16f, Ui.TEXT, true)
+        t.setPadding(dp(14), 0, 0, 0)
+        row.addView(t)
+        row.setOnClickListener { tap() }
+        return row
     }
 
     private fun listScreens(pk: String) {
@@ -541,18 +582,26 @@ class MainActivity : Activity() {
             Regex(Regex.escape(pk) + "/[A-Za-z0-9_.$]+").findAll(dump).map { it.value }.distinct().sorted().toList()
         }) { l ->
             if (l.isEmpty()) toast("No screens found")
-            else choose(appLabel(pk), l.map { it.substringAfter('/') }) { i ->
-                choose(l[i].substringAfterLast('.'), listOf("Open on TV", "Save to Shortcuts")) {
+            else {
+                var d: AlertDialog? = null
+                val list = iconList(l.map { Pair(pk, screenName(it)) }) { i ->
+                d?.dismiss()
+                choose(screenName(l[i]), listOf("Open on TV", "Save to Shortcuts")) {
                     if (it == 0) openScreen(l[i]) else {
                         extra().edit().putStringSet("screens", saved() + l[i]).apply()
                         showTab(tab)
                     }
                 }
+                }
+                d = Ui.builder(this).setTitle(appLabel(pk)).setView(list).setNegativeButton("Cancel", null).show()
             }
         }
     }
 
-    private fun openScreen(t: String) = runShell("Open screen", "am start -n " + q(t), 30, false, null)
+    private fun screenName(t: String): String = t.substringAfterLast('.').removeSuffix("Activity")
+        .replace(Regex("(?<=[a-z0-9])(?=[A-Z])"), " ").ifEmpty { "Main" }
+
+    private fun openScreen(t: String) = runShell("Open screen", "am start -n " + q(t), 30000, false, null)
 
     private fun permMenu(pk: String) {
         val p = q(pk)
