@@ -30,31 +30,13 @@ object Shortcuts {
 
     private fun asset(c: Context, n: String) = c.assets.open(n).use { it.readBytes() }
 
-    private fun banner(label: String, icon: Bitmap): ByteArray {
+    private fun banner(icon: Bitmap): ByteArray {
         val b = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
-        c.drawColor(Color.rgb(10, 15, 30))
-        c.drawBitmap(icon, null, Rect(40, 100, 200, 260), Paint(Paint.FILTER_BITMAP_FLAG))
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.color = Color.WHITE
-        p.textSize = 46f
-        p.isFakeBoldText = true
-        val lines = ArrayList<String>()
-        var cur = ""
-        for (w in label.split(" ")) {
-            val t = (cur + " " + w).trim()
-            if (p.measureText(t) > 380 && cur.isNotEmpty()) {
-                lines.add(cur)
-                cur = w
-            } else cur = t
-        }
-        lines.add(cur)
-        val show = lines.take(3)
-        var y = 196f - 28 * show.size
-        for (l in show) {
-            c.drawText(l, 230f, y, p)
-            y += 56
-        }
+        // Google TV cuts the middle of the banner into a circle, so the icon sits there
+        val edge = icon.getPixel(icon.width / 2, icon.height / 16)
+        c.drawColor(if (Color.alpha(edge) == 255) edge else Color.rgb(10, 15, 30))
+        c.drawBitmap(icon, null, Rect(140, 0, 500, 360), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
         val out = ByteArrayOutputStream()
         b.compress(Bitmap.CompressFormat.PNG, 100, out)
         return out.toByteArray()
@@ -62,7 +44,7 @@ object Shortcuts {
 
     fun build(c: Context, target: String, label: String, icon: Bitmap): File {
         val id = id(target)
-        val png = banner(label, icon)
+        val png = banner(icon)
         val dir = File(c.cacheDir, "stubs")
         dir.mkdirs()
         val unsigned = File(dir, "$id-u.apk")

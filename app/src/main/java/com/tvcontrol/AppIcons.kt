@@ -76,7 +76,7 @@ object AppIcons {
             ai.publicSourceDir = apk.absolutePath
             val name = ai.loadLabel(pm).toString()
             val ic = ai.loadIcon(pm)
-            val s = 128
+            val s = 256
             val b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
             val cv = Canvas(b)
             ic.setBounds(0, 0, s, s)

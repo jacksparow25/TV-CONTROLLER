@@ -467,6 +467,12 @@ class MainActivity : Activity() {
         card.addView(Ui.label(this, "Put an app in the TV's Apps row. Pick it here and it installs on the TV.", 14f, Ui.SUB), Ui.lp(this, 8))
         card.addView(Ui.button(this, "Create shortcut", true) { pickShortcutApp() }, Ui.lp(this, 12))
         c.addView(card)
+        val mine = Ui.card(this)
+        mine.addView(Ui.label(this, "My shortcuts", 18f, Ui.TEXT, true))
+        val info = Ui.label(this, "Loading...", 14f, Ui.SUB)
+        mine.addView(info, Ui.lp(this, 8))
+        c.addView(mine, Ui.lp(this, 12))
+        loadShortcuts(mine, info)
     }
 
     /** Runs a repeatable TV job, and once more if the connection had dropped. */
@@ -477,6 +483,84 @@ class MainActivity : Activity() {
     } catch (e: java.io.IOException) {
         adb.close()
         job()
+    }
+
+    private fun shortcutNames() = getSharedPreferences("shortcuts", MODE_PRIVATE)
+
+    private fun loadShortcuts(card: LinearLayout, info: TextView) {
+        val gen = infoGen
+        bg.execute {
+            var err = ""
+            var targets = emptyList<String>()
+            try {
+                fun packages(cmd: String) = retryOnce { adb.shell(cmd, 30000) }.lines()
+                    .map { it.trim().removePrefix("package:") }.filter { it.isNotEmpty() }
+                val stubs = packages("pm list packages " + Shortcuts.PREFIX).toSet()
+                // a shortcut's id is made from its app's name, so match them back
+                if (stubs.isNotEmpty()) targets = packages("pm list packages").filter { Shortcuts.id(it) in stubs }
+            } catch (e: Exception) {
+                err = friendly(e)
+            }
+            ui.post {
+                if (gen != infoGen) return@post
+                updateStat()
+                info.text = if (err.isNotEmpty()) err else "No shortcuts yet."
+                if (targets.isNotEmpty()) {
+                    info.text = "Tap a shortcut to open, update or remove it."
+                    for (pk in targets.sortedBy { appLabel(it).lowercase() }) card.addView(shortcutRow(pk), Ui.lp(this, 8))
+                    loadIcons(targets)
+                }
+            }
+        }
+    }
+
+    private fun shortcutRow(pk: String): LinearLayout {
+        val title = shortcutNames().getString(pk, null) ?: appLabel(pk)
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8))
+        row.isFocusable = true
+        row.isClickable = true
+        row.background = Ui.focusBg(this, Ui.CARD)
+        val iv = ImageView(this)
+        iv.setImageBitmap(AppIcons.bitmap(this, pk) ?: AppIcons.letter(pk, title))
+        iconViews.getOrPut(pk) { ArrayList() }.add(iv)
+        row.addView(iv, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)))
+        val name = Ui.label(this, title, 16f, Ui.TEXT, true)
+        name.setPadding(Ui.dp(this, 12), 0, 0, 0)
+        row.addView(name, LinearLayout.LayoutParams(0, WRAP, 1f))
+        row.setOnClickListener {
+            Ui.builder(this).setTitle(title)
+                .setItems(arrayOf("Open on TV", "Update icon or name", "Remove shortcut")) { _, w ->
+                    when (w) {
+                        0 -> launchApp(pk)
+                        1 -> nameShortcut(pk)
+                        else -> removeShortcut(pk)
+                    }
+                }.show()
+        }
+        return row
+    }
+
+    private fun removeShortcut(pk: String) {
+        confirm("Remove this shortcut from the TV? The app itself stays.") {
+            val d = busyDialog("Removing...")
+            bg.execute {
+                val result = try {
+                    retryOnce { adb.shell("pm uninstall " + Shortcuts.id(pk), 60000) }.trim()
+                } catch (e: Exception) {
+                    "ERROR: " + friendly(e)
+                }
+                ui.post {
+                    d.dismiss()
+                    if (result.contains("Success")) {
+                        shortcutNames().edit().remove(pk).apply()
+                        if (screen == 1 && tab == 4 && !inFiles) showTab(4)
+                    } else showText("Shortcuts", result)
+                }
+            }
+        }
     }
 
     private fun pickShortcutApp() {
@@ -638,10 +722,9 @@ class MainActivity : Activity() {
         bg.execute {
             fun step(t: String) = ui.post { d.setMessage(t) }
             val result = try {
-                // only small apps are copied for their icon, so this step stays short
                 if (!AppIcons.has(this, pk)) {
                     step("1 of 3: Getting the icon...")
-                    try { fetchIcon(pk, 15L * 1024L * 1024L) } catch (e: Exception) { }
+                    try { fetchIcon(pk) } catch (e: Exception) { }
                 }
                 step("2 of 3: Sending the shortcut to the TV...")
                 val icon = AppIcons.bitmap(this, pk) ?: AppIcons.letter(pk, name)
@@ -657,8 +740,11 @@ class MainActivity : Activity() {
             }
             ui.post {
                 d.dismiss()
-                if (result.contains("Success")) toast("Shortcut added: $name")
-                else showText("Shortcuts", result)
+                if (result.contains("Success")) {
+                    shortcutNames().edit().putString(pk, name).apply()
+                    toast("Shortcut added: $name")
+                    if (screen == 1 && tab == 4 && !inFiles) showTab(4)
+                } else showText("Shortcuts", result)
             }
         }
     }
