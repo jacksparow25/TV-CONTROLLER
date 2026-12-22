@@ -2603,7 +2603,7 @@ class MainActivity : Activity() {
         bg.execute {
             var err = ""
             try {
-                adb.shell("input keyevent " + codes.joinToString(" "), 8000)
+                err = inputError(adb.shell("input keyevent " + codes.joinToString(" "), 8000))
             } catch (e: Exception) {
                 err = friendly(e)
             }
@@ -2618,12 +2618,22 @@ class MainActivity : Activity() {
         }
     }
 
+    /** "input" prints nothing when it works, so any output is the TV saying why it did not. */
+    private fun inputError(out: String): String {
+        val t = out.trim()
+        if (t.isEmpty()) return ""
+        if (t.contains("INJECT_EVENTS")) {
+            return "The TV blocks remote input. In its Developer options, turn on USB debugging (Security settings), then restart the TV."
+        }
+        return "TV: " + t.lineSequence().take(3).joinToString(" ").take(200)
+    }
+
     private fun touchCmd(cmd: String, after: () -> Unit) {
         val src = if (Prefs.touchSrc(this) == 1) "mouse" else "touchscreen"
         bg.execute {
             var err = ""
             try {
-                adb.shell("input $src $cmd", 8000)
+                err = inputError(adb.shell("input $src $cmd", 8000))
             } catch (e: Exception) {
                 err = friendly(e)
             }
