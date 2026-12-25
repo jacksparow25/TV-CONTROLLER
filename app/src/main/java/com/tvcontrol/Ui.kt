@@ -32,6 +32,7 @@ object Ui {
     var ONACC = Color.WHITE
     var FOCUS = Color.WHITE
     var light = false
+    var HILITE = false
 
     val themeNames = listOf("Midnight", "AMOLED black", "Light", "Lavender", "Forest", "Sunset", "Follow phone")
     val themeDescs = listOf(
@@ -87,6 +88,11 @@ object Ui {
                 TEXT = Color.WHITE; SUB = Color.parseColor("#9AA3C7"); OFF = Color.parseColor("#4A5170")
             }
         }
+        val mode = Prefs.mode(c)
+        val onTv = mode == Prefs.MODE_TV || (mode == Prefs.MODE_AUTO &&
+            (c.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+            android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
+        HILITE = Prefs.tvHighlight(c, onTv)
         ACCENT = accentColors[Prefs.accent(c)]
         ONACC = Color.WHITE
         FOCUS = if (light) Color.parseColor("#14172B") else Color.WHITE
@@ -136,11 +142,14 @@ object Ui {
         return g
     }
 
-    fun focusBg(c: Context, fill: Int): StateListDrawable {
+    fun focusBg(c: Context, fill: Int, radius: Int = 12): StateListDrawable {
         val s = StateListDrawable()
-        s.addState(intArrayOf(android.R.attr.state_focused), shape(c, fill, 12, 3, FOCUS))
-        s.addState(intArrayOf(android.R.attr.state_pressed), shape(c, ACCENT, 12, 3, FOCUS))
-        s.addState(intArrayOf(), shape(c, fill, 12, 3, Color.TRANSPARENT))
+        val focused = if (HILITE) {
+            shape(c, blend(fill, FOCUS, 0.18f), radius, 5, if (fill == ACCENT) FOCUS else ACCENT)
+        } else shape(c, fill, radius, 3, FOCUS)
+        s.addState(intArrayOf(android.R.attr.state_focused), focused)
+        s.addState(intArrayOf(android.R.attr.state_pressed), shape(c, ACCENT, radius, 3, FOCUS))
+        s.addState(intArrayOf(), shape(c, fill, radius, 3, Color.TRANSPARENT))
         return s
     }
 
