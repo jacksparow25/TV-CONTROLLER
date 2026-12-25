@@ -54,6 +54,9 @@ object Prefs {
     fun shareInstall(c: Context): Boolean = sp(c).getBoolean("share_install", false)
     fun setShareInstall(c: Context, on: Boolean) = sp(c).edit().putBoolean("share_install", on).apply()
 
+    fun tvHighlight(c: Context, def: Boolean): Boolean = sp(c).getBoolean("tv_highlight", def)
+    fun setTvHighlight(c: Context, on: Boolean) = sp(c).edit().putBoolean("tv_highlight", on).apply()
+
     fun theme(c: Context): Int = sp(c).getInt("theme", 0).coerceIn(0, 6)
     fun setTheme(c: Context, v: Int) = sp(c).edit().putInt("theme", v).apply()
 
