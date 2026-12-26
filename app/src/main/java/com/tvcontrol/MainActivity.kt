@@ -390,7 +390,7 @@ class MainActivity : Activity() {
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
         val fab = FrameLayout(this)
-        fab.background = Ui.focusBg(this, Ui.ACCENT, 18)
+        fab.background = Ui.shape(this, Ui.ACCENT, 18, 0, 0)
         fab.isFocusable = true
         fab.isClickable = true
         fab.elevation = dp(6).toFloat()
@@ -1270,11 +1270,6 @@ class MainActivity : Activity() {
             col.addView(ub, Ui.lp(this, 14))
         }
 
-        if (TvSelf.section(this, col) { showConnect() }) {
-            root.addView(Ui.scroller(this, col))
-            return
-        }
-
         val lb = LinearLayout(this)
         lb.orientation = LinearLayout.VERTICAL
         lastBox = lb
@@ -2136,7 +2131,6 @@ class MainActivity : Activity() {
         val card = Ui.card(this)
         card.addView(Ui.label(this, "Shell", 18f, Ui.TEXT, true))
         card.addView(Ui.label(this, "Type or paste a command. No 'adb shell' needed.", 13f, Ui.SUB))
-        card.addView(Ui.button(this, "Crash log (see and share TV errors)", false) { CrashLog.show(this, adb) }, Ui.lp(this, 10))
         val et = Ui.edit(this, "command", shellCmd, false)
         card.addView(et, Ui.lp(this, 8))
 
@@ -3084,7 +3078,6 @@ class MainActivity : Activity() {
             val cell = FrameLayout(this)
             cell.isFocusable = true
             cell.isClickable = true
-            cell.background = Ui.focusBg(this, Ui.CARD)
             val dot = View(this)
             val gd = GradientDrawable()
             gd.shape = GradientDrawable.OVAL
@@ -3127,10 +3120,6 @@ class MainActivity : Activity() {
             Prefs.setMode(this, it)
             toast("Mode saved.")
         }.row, Ui.lp(this, 10))
-        mc.addView(Ui.toggle(this, "TV remote highlight", "A bold outline shows what the TV remote has selected.", Ui.HILITE) {
-            Prefs.setTvHighlight(this, it)
-            recreate()
-        }, Ui.lp(this, 12))
         c.addView(mc, Ui.lp(this, 16))
 
         updateCard(c)
