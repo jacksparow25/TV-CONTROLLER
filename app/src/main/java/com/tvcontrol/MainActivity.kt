@@ -2136,6 +2136,7 @@ class MainActivity : Activity() {
         val card = Ui.card(this)
         card.addView(Ui.label(this, "Shell", 18f, Ui.TEXT, true))
         card.addView(Ui.label(this, "Type or paste a command. No 'adb shell' needed.", 13f, Ui.SUB))
+        card.addView(Ui.button(this, "Crash log (see and share TV errors)", false) { CrashLog.show(this, adb) }, Ui.lp(this, 10))
         val et = Ui.edit(this, "command", shellCmd, false)
         card.addView(et, Ui.lp(this, 8))
 
