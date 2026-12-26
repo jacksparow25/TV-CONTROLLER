@@ -390,7 +390,7 @@ class MainActivity : Activity() {
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
         val fab = FrameLayout(this)
-        fab.background = Ui.shape(this, Ui.ACCENT, 18, 0, 0)
+        fab.background = Ui.focusBg(this, Ui.ACCENT, 18)
         fab.isFocusable = true
         fab.isClickable = true
         fab.elevation = dp(6).toFloat()
@@ -1268,6 +1268,11 @@ class MainActivity : Activity() {
         if (pu != null) {
             val ub = Ui.button(this, "New version " + pu.tag + " - tap to update", true) { showSettings(0) }
             col.addView(ub, Ui.lp(this, 14))
+        }
+
+        if (TvSelf.section(this, col) { showConnect() }) {
+            root.addView(Ui.scroller(this, col))
+            return
         }
 
         val lb = LinearLayout(this)
@@ -3078,6 +3083,7 @@ class MainActivity : Activity() {
             val cell = FrameLayout(this)
             cell.isFocusable = true
             cell.isClickable = true
+            cell.background = Ui.focusBg(this, Ui.CARD)
             val dot = View(this)
             val gd = GradientDrawable()
             gd.shape = GradientDrawable.OVAL
@@ -3120,6 +3126,10 @@ class MainActivity : Activity() {
             Prefs.setMode(this, it)
             toast("Mode saved.")
         }.row, Ui.lp(this, 10))
+        mc.addView(Ui.toggle(this, "TV remote highlight", "A bold outline shows what the TV remote has selected.", Ui.HILITE) {
+            Prefs.setTvHighlight(this, it)
+            recreate()
+        }, Ui.lp(this, 12))
         c.addView(mc, Ui.lp(this, 16))
 
         updateCard(c)
