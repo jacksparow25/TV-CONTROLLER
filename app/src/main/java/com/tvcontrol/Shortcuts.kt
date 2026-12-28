@@ -123,7 +123,7 @@ object Shortcuts {
                     var data = zin.readBytes()
                     if (n == "AndroidManifest.xml") data = StubPatcher.patchManifest(data, id, label, target)
                     else if (n == "resources.arsc") data = StubPatcher.patchArsc(data, id)
-                    else if (n.matches(Regex("res/drawable[^/]*/banner\\.png"))) {
+                    else if (n.startsWith("res/") && n.endsWith(".png")) {
                         data = png
                         hasBanner = true
                     }
