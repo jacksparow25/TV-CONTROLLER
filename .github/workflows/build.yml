@@ -23,7 +23,11 @@ jobs:
       - name: Build shortcut template
         run: |
           mkdir -p /tmp/stub app/src/main/assets
-          unzip -q -o stub-project.zip -d /tmp/stub
+          cp -r stub/. /tmp/stub/
+          mkdir -p /tmp/stub/app/src/main/java/com/tvshortcuts/stub
+          cp app/src/main/java/com/tvshortcuts/stub/*.java /tmp/stub/app/src/main/java/com/tvshortcuts/stub/
+          # keep the old signing key, so shortcuts already on the TV can be updated
+          if [ -f stub-project.zip ]; then unzip -o -j -q stub-project.zip signing/stub.key signing/stub.crt -d /tmp/stub/signing; fi
           (cd /tmp/stub && gradle assembleRelease --no-daemon --stacktrace)
           cp /tmp/stub/app/build/outputs/apk/release/app-release-unsigned.apk app/src/main/assets/stub-template.apk
           cp /tmp/stub/signing/stub.key /tmp/stub/signing/stub.crt app/src/main/assets/

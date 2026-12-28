@@ -2,6 +2,7 @@ package com.tvcontrol
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -10,6 +11,8 @@ import com.android.apksig.ApkSigner
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
@@ -26,6 +29,67 @@ object Shortcuts {
     fun id(target: String): String {
         val md = MessageDigest.getInstance("MD5").digest(target.toByteArray())
         return PREFIX + "a" + md.joinToString("") { "%02x".format(it) }.take(16)
+    }
+
+    fun isWeb(target: String): Boolean = target.startsWith("http://") || target.startsWith("https://")
+
+    /** Full link, or null if it is not usable. The template has room for 100 characters. */
+    fun webUrl(text: String): String? {
+        var u = text.trim()
+        if (u.isEmpty() || u.any { it.isWhitespace() }) return null
+        if (!u.contains("://")) u = "https://$u"
+        if (!isWeb(u) || u.toByteArray().size != u.length || u.length > StubPatcher.TARGET_PH.length) return null
+        val host = try { URL(u).host } catch (e: Exception) { "" }
+        return if (host.contains(".")) u else null
+    }
+
+    private fun iconFile(c: Context, url: String) = File(c.filesDir, "web-" + id(url) + ".png")
+
+    fun savedIcon(c: Context, url: String): Bitmap? = BitmapFactory.decodeFile(iconFile(c, url).path)
+
+    private fun download(url: String): Pair<URL, ByteArray>? = try {
+        val h = URL(url).openConnection() as HttpURLConnection
+        h.connectTimeout = 6000
+        h.readTimeout = 6000
+        h.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) Chrome/120 Safari/537.36")
+        try {
+            if (h.responseCode != 200) null
+            else h.inputStream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                while (out.size() < 2_000_000) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                }
+                Pair(h.url, out.toByteArray())
+            }
+        } finally {
+            h.disconnect()
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Saves the site's icon on the phone. Does nothing if the site has no usable one. */
+    fun fetchWebIcon(c: Context, url: String) {
+        val page = download(url)
+        val base = page?.first ?: URL(url)
+        val links = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE)
+            .findAll(page?.second?.let { String(it) } ?: "")
+            .map { it.value }
+            .filter { Regex("rel\\s*=\\s*[\"'][^\"']*icon", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+            .sortedByDescending { it.contains("apple-touch", true) }
+            .mapNotNull { Regex("href\\s*=\\s*[\"']([^\"']+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1) }
+            .toList()
+        for (link in (links + "/apple-touch-icon.png" + "/favicon.ico").take(6)) {
+            val data = try { download(URL(base, link).toString())?.second } catch (e: Exception) { null } ?: continue
+            val bmp = BitmapFactory.decodeByteArray(data, 0, data.size) ?: continue
+            if (bmp.width < 48) continue
+            val icon = Bitmap.createScaledBitmap(bmp, 360, 360, true)
+            iconFile(c, url).outputStream().use { icon.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            return
+        }
     }
 
     private fun asset(c: Context, n: String) = c.assets.open(n).use { it.readBytes() }

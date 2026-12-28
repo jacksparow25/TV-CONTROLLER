@@ -79,6 +79,7 @@ class MainActivity : Activity() {
         private val bg get() = Hub.bg
         private const val REQ_INSTALL = 11
         private const val REQ_UPLOAD = 12
+        private const val REQ_IMPORT = 13
         private const val MAX_APK = 60L * 1024L * 1024L
     }
 
@@ -464,8 +465,10 @@ class MainActivity : Activity() {
     private fun buildShortcuts(c: LinearLayout) {
         val card = Ui.card(this)
         card.addView(Ui.label(this, "TV shortcuts", 18f, Ui.TEXT, true))
-        card.addView(Ui.label(this, "Put an app in the TV's Apps row. Pick it here and it installs on the TV.", 14f, Ui.SUB), Ui.lp(this, 8))
+        card.addView(Ui.label(this, "Put an app or a website in the TV's Apps row. It installs on the TV.", 14f, Ui.SUB), Ui.lp(this, 8))
         card.addView(Ui.button(this, "Create shortcut", true) { pickShortcutApp() }, Ui.lp(this, 12))
+        card.addView(Ui.button(this, "Add website", false) { webDialog("") }, Ui.lp(this, 10))
+        tileRow(card, Ui.button(this, "Export", false) { exportShortcuts() }, Ui.button(this, "Import", false) { pickFile(REQ_IMPORT) })
         c.addView(card)
         val mine = Ui.card(this)
         mine.addView(Ui.label(this, "My shortcuts", 18f, Ui.TEXT, true))
@@ -656,7 +659,8 @@ class MainActivity : Activity() {
                     .map { it.trim().removePrefix("package:") }.filter { it.isNotEmpty() }
                 val stubs = packages("pm list packages " + Shortcuts.PREFIX).toSet()
                 // a shortcut's id is made from its app's name, so match them back
-                if (stubs.isNotEmpty()) targets = packages("pm list packages").filter { Shortcuts.id(it) in stubs }
+                if (stubs.isNotEmpty()) targets = packages("pm list packages").filter { Shortcuts.id(it) in stubs } +
+                    shortcutNames().all.keys.filter { Shortcuts.isWeb(it) && Shortcuts.id(it) in stubs }
             } catch (e: Exception) {
                 err = friendly(e)
             }
@@ -666,8 +670,8 @@ class MainActivity : Activity() {
                 info.text = if (err.isNotEmpty()) err else "No shortcuts yet."
                 if (targets.isNotEmpty()) {
                     info.text = "Tap a shortcut to open, update or remove it."
-                    for (pk in targets.sortedBy { appLabel(it).lowercase() }) card.addView(shortcutRow(pk), Ui.lp(this, 8))
-                    loadIcons(targets)
+                    for (pk in targets.sortedBy { (shortcutNames().getString(it, null) ?: appLabel(it)).lowercase() }) card.addView(shortcutRow(pk), Ui.lp(this, 8))
+                    loadIcons(targets.filter { !Shortcuts.isWeb(it) })
                 }
             }
         }
@@ -683,7 +687,8 @@ class MainActivity : Activity() {
         row.isClickable = true
         row.background = Ui.focusBg(this, Ui.CARD)
         val iv = ImageView(this)
-        iv.setImageBitmap(AppIcons.bitmap(this, pk) ?: AppIcons.letter(pk, title))
+        val web = Shortcuts.isWeb(pk)
+        iv.setImageBitmap((if (web) Shortcuts.savedIcon(this, pk) else AppIcons.bitmap(this, pk)) ?: AppIcons.letter(pk, title))
         iconViews.getOrPut(pk) { ArrayList() }.add(iv)
         row.addView(iv, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)))
         val name = Ui.label(this, title, 16f, Ui.TEXT, true)
@@ -693,8 +698,8 @@ class MainActivity : Activity() {
             Ui.builder(this).setTitle(title)
                 .setItems(arrayOf("Open on TV", "Update icon or name", "Remove shortcut")) { _, w ->
                     when (w) {
-                        0 -> launchApp(pk)
-                        1 -> nameShortcut(pk)
+                        0 -> if (web) runShell("Open website", "am start -n " + Shortcuts.id(pk) + "/com.tvshortcuts.stub.StubActivity", 15000, true, null) else launchApp(pk)
+                        1 -> if (web) webDialog(pk) else nameShortcut(pk)
                         else -> removeShortcut(pk)
                     }
                 }.show()
@@ -875,27 +880,33 @@ class MainActivity : Activity() {
             .setNegativeButton("Cancel", null).show()
     }
 
+    private fun webDialog(old: String) {
+        val name = Ui.edit(this, "Name (e.g. JTGFlix)", if (old.isEmpty()) "" else shortcutNames().getString(old, "") ?: "", false)
+        val link = Ui.edit(this, "Website link (e.g. jtgflix.xyz)", old, false)
+        link.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        link.isEnabled = old.isEmpty()
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(20), dp(8), dp(20), 0)
+        box.addView(name, LinearLayout.LayoutParams(MATCH, WRAP))
+        box.addView(link, Ui.lp(this, 10))
+        Ui.builder(this).setTitle("Website shortcut").setView(box)
+            .setPositiveButton("Create") { _, _ ->
+                val url = if (old.isEmpty()) Shortcuts.webUrl(link.text.toString()) else old
+                if (url == null) toast("Enter a valid link, up to 100 characters")
+                else {
+                    val host = Uri.parse(url).host?.removePrefix("www.") ?: url
+                    makeShortcut(url, name.text.toString().trim().ifEmpty { host.substringBefore('.').replaceFirstChar { it.uppercase() } })
+                }
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
     private fun makeShortcut(pk: String, name: String) {
         val d = busyDialog("Creating shortcut...")
         bg.execute {
             fun step(t: String) = ui.post { d.setMessage(t) }
-            val result = try {
-                if (!AppIcons.has(this, pk)) {
-                    step("1 of 3: Getting the icon...")
-                    try { fetchIcon(pk) } catch (e: Exception) { }
-                }
-                step("2 of 3: Sending the shortcut to the TV...")
-                val icon = AppIcons.bitmap(this, pk) ?: AppIcons.letter(pk, name)
-                val apk = Shortcuts.build(this, pk, name, icon)
-                val remote = "/data/local/tmp/tvc_shortcut.apk"
-                retryOnce { apk.inputStream().use { s -> adb.push(s, remote) { } } }
-                step("3 of 3: Installing. If the TV asks, allow it on the TV screen.")
-                adb.shell("pm install -r $remote; rm -f $remote", 120000).trim()
-            } catch (e: java.net.SocketTimeoutException) {
-                "The TV did not answer in 2 minutes. Look for a question on the TV screen, then try again."
-            } catch (e: Exception) {
-                "ERROR: " + friendly(e)
-            }
+            val result = installShortcut(pk, name) { step(it) }
             ui.post {
                 d.dismiss()
                 if (result.contains("Success")) {
@@ -903,6 +914,99 @@ class MainActivity : Activity() {
                     toast("Shortcut added: $name")
                     if (screen == 1 && tab == 4 && !inFiles) showTab(4)
                 } else showText("Shortcuts", result)
+            }
+        }
+    }
+
+    /** Builds and installs one shortcut. Runs on the background thread. */
+    private fun installShortcut(pk: String, name: String, step: (String) -> Unit): String = try {
+        if (Shortcuts.isWeb(pk)) {
+            step("1 of 3: Getting the website icon...")
+            Shortcuts.fetchWebIcon(this, pk)
+        } else if (!AppIcons.has(this, pk)) {
+            step("1 of 3: Getting the icon...")
+            try { fetchIcon(pk) } catch (e: Exception) { }
+        }
+        step("2 of 3: Sending the shortcut to the TV...")
+        val icon = (if (Shortcuts.isWeb(pk)) Shortcuts.savedIcon(this, pk) else AppIcons.bitmap(this, pk)) ?: AppIcons.letter(pk, name)
+        val apk = Shortcuts.build(this, pk, name, icon)
+        val remote = "/data/local/tmp/tvc_shortcut.apk"
+        retryOnce { apk.inputStream().use { s -> adb.push(s, remote) { } } }
+        step("3 of 3: Installing. If the TV asks, allow it on the TV screen.")
+        adb.shell("pm install -r $remote; rm -f $remote", 120000).trim()
+    } catch (e: java.net.SocketTimeoutException) {
+        "The TV did not answer in 2 minutes. Look for a question on the TV screen, then try again."
+    } catch (e: Exception) {
+        "ERROR: " + friendly(e)
+    }
+
+    private fun exportShortcuts() {
+        val all = shortcutNames().all
+        if (all.isEmpty()) {
+            toast("No shortcuts to export")
+            return
+        }
+        try {
+            val list = org.json.JSONArray()
+            for ((target, name) in all) list.put(org.json.JSONObject().put("target", target).put("name", name.toString()))
+            val data = org.json.JSONObject().put("shortcuts", list).toString(2).toByteArray()
+            showText("Shortcuts", "Saved to " + saveToDownloads("tv-shortcuts.json", "application/json", data))
+        } catch (e: Exception) {
+            showText("Shortcuts", "ERROR: " + friendly(e))
+        }
+    }
+
+    private fun importShortcuts(uri: Uri) {
+        val items = ArrayList<Pair<String, String>>()
+        try {
+            val text = contentResolver.openInputStream(uri)?.use { String(it.readBytes()) } ?: ""
+            val list = org.json.JSONObject(text).getJSONArray("shortcuts")
+            for (i in 0 until list.length()) {
+                val o = list.getJSONObject(i)
+                val target = o.optString("target")
+                val ok = if (Shortcuts.isWeb(target)) Shortcuts.webUrl(target) == target
+                    else target.matches(Regex("[A-Za-z0-9_.]+"))
+                if (ok) items.add(target to o.optString("name").ifBlank { target })
+            }
+        } catch (e: Exception) {
+            items.clear()
+        }
+        if (items.isEmpty()) {
+            showText("Shortcuts", "This is not a shortcuts file.")
+            return
+        }
+        val edit = shortcutNames().edit()
+        for ((target, name) in items) edit.putString(target, name)
+        edit.apply()
+        confirm("Imported ${items.size} shortcuts. Add them to the TV now?") { installAll(items) }
+    }
+
+    private fun installAll(items: List<Pair<String, String>>) {
+        val d = busyDialog("Creating shortcuts...")
+        bg.execute {
+            var added = 0
+            val failed = ArrayList<String>()
+            try {
+                val have = retryOnce { adb.shell("pm list packages", 30000) }.lines()
+                    .map { it.trim().removePrefix("package:") }.toSet()
+                for ((i, item) in items.withIndex()) {
+                    val (target, name) = item
+                    if (!Shortcuts.isWeb(target) && target !in have) {
+                        failed.add("$name: app is not on this TV")
+                        continue
+                    }
+                    val result = installShortcut(target, name) { t ->
+                        ui.post { d.setMessage("${i + 1} of ${items.size}: $name\n$t") }
+                    }
+                    if (result.contains("Success")) added++ else failed.add("$name: $result")
+                }
+            } catch (e: Exception) {
+                failed.add("ERROR: " + friendly(e))
+            }
+            ui.post {
+                d.dismiss()
+                showText("Shortcuts", "Added $added of ${items.size}." + failed.joinToString("") { "\n$it" })
+                if (screen == 1 && tab == 4 && !inFiles) showTab(4)
             }
         }
     }
@@ -1685,6 +1789,7 @@ class MainActivity : Activity() {
         val uri = data?.data ?: return
         if (requestCode == REQ_INSTALL) pushUri(uri, true)
         if (requestCode == REQ_UPLOAD) pushUri(uri, false)
+        if (requestCode == REQ_IMPORT) importShortcuts(uri)
     }
 
     private fun displayName(uri: Uri): String {
