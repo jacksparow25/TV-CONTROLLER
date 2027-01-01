@@ -1425,6 +1425,12 @@ class MainActivity : Activity() {
         sl.leftMargin = dp(8)
         br.addView(Ui.button(this, "Settings", false) { showSettings(0) }, sl)
         col.addView(br, Ui.lp(this, 16))
+        if (android.os.Build.VERSION.SDK_INT >= 28 && !isTvMode()) {
+            col.addView(Ui.button(this, "Connect via Bluetooth", false) {
+                BtRemote.setOn(this, true)
+                showRemote()
+            }, Ui.lp(this, 8))
+        }
 
         root.addView(Ui.scroller(this, col), FrameLayout.LayoutParams(MATCH, MATCH))
         syncScanUi()
