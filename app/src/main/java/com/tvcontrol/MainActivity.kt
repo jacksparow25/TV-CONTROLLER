@@ -2855,6 +2855,7 @@ class MainActivity : Activity() {
             st.background = Ui.focusBg(this, Ui.CARD)
             st.setOnClickListener { btDialog() }
             sheet.addView(st, LinearLayout.LayoutParams(MATCH, dp(44)))
+            sheet.addView(Ui.button(this, "Connect TV", true) { btDialog() }, Ui.lp(this, 4))
             BtRemote.onChange = { st.text = BtRemote.status(this) }
             sheet.viewTreeObserver.addOnWindowFocusChangeListener { f -> if (f) BtRemote.start(this) }
             dlg.setOnDismissListener { BtRemote.onChange = null }
