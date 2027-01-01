@@ -1,0 +1,133 @@
+name: Build TV control APK
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - name: Restore signing key
+        run: |
+          if [ ! -f app/tvcontrol.keystore ]; then base64 -d app/tvcontrol.keystore.b64 > app/tvcontrol.keystore; fi
+      - name: Build shortcut template
+        run: |
+          mkdir -p /tmp/stub/signing /tmp/stub/app/src/main/java/com/tvshortcuts/stub /tmp/stub/app/src/main/res/drawable-nodpi app/src/main/assets
+          cat > /tmp/stub/settings.gradle <<'END'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "stub"
+          include ":app"
+          END
+          cat > /tmp/stub/build.gradle <<'END'
+          plugins {
+              id "com.android.application" version "8.5.2" apply false
+          }
+          END
+          cat > /tmp/stub/gradle.properties <<'END'
+          org.gradle.jvmargs=-Xmx1536m
+          END
+          cat > /tmp/stub/app/build.gradle <<'END'
+          plugins {
+              id "com.android.application"
+          }
+          android {
+              namespace "com.tvshortcuts.stub"
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.tvshortcuts.s.zzzzzzzzzzzzzzzzzzzzzz"
+                  minSdk 21
+                  // keep 29: the shortcut builder compresses resources.arsc
+                  targetSdk 29
+                  versionCode 1001
+                  versionName "2.1"
+              }
+              lint {
+                  checkReleaseBuilds false
+                  abortOnError false
+              }
+          }
+          END
+          cat > /tmp/stub/app/src/main/AndroidManifest.xml <<'END'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+
+              <uses-feature
+                  android:name="android.hardware.touchscreen"
+                  android:required="false" />
+              <uses-feature
+                  android:name="android.software.leanback"
+                  android:required="false" />
+
+              <application
+                  android:allowBackup="false"
+                  android:banner="@drawable/banner"
+                  android:icon="@drawable/banner"
+                  android:label="TVSLABELPLACEHOLDER_________________________________________"
+                  android:usesCleartextTraffic="true">
+
+                  <meta-data
+                      android:name="tvs_target"
+                      android:value="TVSTARGETPLACEHOLDER________________________________________________________________________________" />
+
+                  <activity
+                      android:name="com.tvshortcuts.stub.StubActivity"
+                      android:exported="true"
+                      android:theme="@android:style/Theme.Translucent.NoTitleBar">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                          <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <activity
+                      android:name="com.tvshortcuts.stub.WebActivity"
+                      android:exported="false"
+                      android:launchMode="singleTask"
+                      android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|uiMode"
+                      android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />
+              </application>
+          </manifest>
+          END
+          echo 'iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAIAAABqhmJGAAACJ0lEQVR4nO3TsQkAIBDAwK9t3MD9x3QHGwkc3ABpMmsfIGq+FwDPDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhrALTEVZ0RBgr84AAAAASUVORK5CYII=' | base64 -d > /tmp/stub/app/src/main/res/drawable-nodpi/banner.png
+          cp app/src/main/java/com/tvshortcuts/stub/*.java /tmp/stub/app/src/main/java/com/tvshortcuts/stub/
+          # keep the old signing key, so shortcuts already on the TV can be updated
+          if [ -f stub-project.zip ]; then
+            unzip -o -j -q stub-project.zip signing/stub.key signing/stub.crt -d /tmp/stub/signing
+          elif [ -f stub/signing/stub.key ]; then
+            cp stub/signing/stub.key stub/signing/stub.crt /tmp/stub/signing/
+          else
+            echo "::error::stub-project.zip and stub/signing/ are both missing"; exit 1
+          fi
+          (cd /tmp/stub && gradle assembleRelease --no-daemon)
+          cp /tmp/stub/app/build/outputs/apk/release/app-release-unsigned.apk app/src/main/assets/stub-template.apk
+          cp /tmp/stub/signing/stub.key /tmp/stub/signing/stub.crt app/src/main/assets/
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tv-control-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: TV control build ${{ github.run_number }}
+          files: app/build/outputs/apk/debug/app-debug.apk

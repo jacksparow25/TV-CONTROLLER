@@ -1,0 +1,19 @@
+plugins {
+    id "com.android.application"
+}
+android {
+    namespace "com.tvshortcuts.stub"
+    compileSdk 34
+    defaultConfig {
+        applicationId "com.tvshortcuts.s.zzzzzzzzzzzzzzzzzzzzzz"
+        minSdk 21
+        // keep 29: the shortcut builder compresses resources.arsc
+        targetSdk 29
+        versionCode 1000
+        versionName "2.0"
+    }
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
